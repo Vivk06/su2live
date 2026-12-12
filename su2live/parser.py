@@ -28,6 +28,8 @@ class History:
         self.candidates: dict[str, int] = {}
         self.alt: dict[str, list[int]] = {}
         self._x_checked = False
+        self._inode: int | None = None
+        self._mtime_ns: int | None = None
 
     # -------------------------------------------------------------- header
 
@@ -63,11 +65,15 @@ class History:
     def poll(self) -> int:
         """Read any new rows. Returns how many were added."""
         try:
-            size = os.path.getsize(self.path)
+            stat = os.stat(self.path)
         except OSError:
             return 0
 
-        if size < self.pos:            # file replaced or truncated
+        if self.pos and (
+            stat.st_ino != self._inode
+            or stat.st_size < self.pos
+            or (stat.st_size == self.pos and stat.st_mtime_ns != self._mtime_ns)
+        ):
             self.reset()
 
         try:
@@ -75,6 +81,8 @@ class History:
                 f.seek(self.pos)
                 chunk = f.read()
                 self.pos = f.tell()
+                self._inode = stat.st_ino
+                self._mtime_ns = stat.st_mtime_ns
         except OSError:
             return 0
 
@@ -89,6 +97,10 @@ class History:
             if not line.strip():
                 continue
             if '"' in line and ("rms[" in line or "Inner_Iter" in line):
+                if self.header is not None:
+                    self.iters.clear()
+                    self.cols.clear()
+                    self.alt.clear()
                 self._adopt_header(self._split_header(line))
                 continue
             if self.header is None:
@@ -164,6 +176,8 @@ class History:
         self.cols.clear()
         self.alt.clear()
         self._x_checked = False
+        self._inode = None
+        self._mtime_ns = None
 
     # ------------------------------------------------------------- helpers
 

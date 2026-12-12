@@ -8,7 +8,7 @@ monitor work without SU2, an optimizer, or the parent repository.
 Install the released source with a Python 3.11 or newer interpreter:
 
 ```bash
-python -m pip install "su2live @ git+https://github.com/Vivk06/su2live.git@v0.1.0"
+python -m pip install "su2live @ git+https://github.com/Vivk06/su2live.git@v0.1.1"
 ```
 
 For development, run `python -m pip install -e .` in a checkout. PNG

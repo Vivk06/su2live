@@ -7,6 +7,7 @@ from pathlib import Path
 
 from su2live.history import HistoryError, read_history, read_history_tail
 from su2live.monitor import Follower, Source, discover
+from su2live.parser import History
 
 
 class HistoryApiTests(unittest.TestCase):
@@ -31,6 +32,11 @@ class HistoryApiTests(unittest.TestCase):
             path.write_text('"Inner_Iter","rms[Rho]","CL"\n0,-5,0.4\n')
             self.assertTrue(follower.poll())
             self.assertEqual(follower.columns["CL"], [0.4])
+            residuals = History(str(path))
+            self.assertEqual(residuals.poll(), 1)
+            path.write_text('"Inner_Iter","rms[Rho]","CL"\n0,-6,0.5\n')
+            self.assertEqual(residuals.poll(), 1)
+            self.assertEqual(residuals.cols["rms[Rho]"], [-6.0])
 
     def test_plain_directory_and_missing_cells(self):
         with tempfile.TemporaryDirectory() as folder:

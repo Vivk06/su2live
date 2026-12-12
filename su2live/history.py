@@ -4,7 +4,7 @@ Each reader keeps its own tolerance, so the name says what it accepts.
 
 | Reader | Format | Returns | Missing or bad file |
 | --- | --- | --- | --- |
-| :func:`read_history` | history ``.csv`` or tecplot ``.dat``, read complete | ``{column: np.ndarray}``, NaN for a non-number | :class:`HistoryError` |
+| :func:`read_history` | history ``.csv`` or tecplot ``.dat``, read complete | ``{column: list[float]}``, NaN for a non-number | :class:`HistoryError` |
 | :func:`read_history_rows` | history ``.csv``, read complete | ``[{column: float}]``, NaN for a non-number | ``OSError`` for a missing file; ``[]`` without a data row |
 | :func:`read_history_lines` | history ``.csv`` of a finished or running solve, cached | non-blank lines | ``None`` for a missing file |
 | :func:`read_history_tail` | the same | ``(iterations, residual_field, final_residual)`` | ``None`` for a missing file or fewer than two lines |
