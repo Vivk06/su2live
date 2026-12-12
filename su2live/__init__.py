@@ -1,6 +1,6 @@
 """Live terminal residual plots for SU2."""
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 from .parser import History, history_path, convergence_target
 from .analysis import analyse, Diagnosis
