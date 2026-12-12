@@ -249,7 +249,7 @@ def run_info(run_dir):
         with open(path, "rb") as stream:
             config = tomllib.load(stream)
         started = os.path.getmtime(path)
-    except OSError, tomllib.TOMLDecodeError:
+    except (OSError, tomllib.TOMLDecodeError):
         return RunInfo(run_id)
     solver = config.get("solver", {})
     floors = {
@@ -682,7 +682,7 @@ def _events(records):
             attempt = row.get("attempt")
             try:
                 start = datetime.fromisoformat(attempt).timestamp()
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 continue
             if attempt not in clock:
                 clock[attempt] = start

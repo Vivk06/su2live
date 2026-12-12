@@ -154,7 +154,7 @@ def read_history_tail(path):
     field = next((name for name in names if name.startswith("rms[")), None)
     try:
         iterations = int(float(row["Inner_Iter"])) + 1
-    except KeyError, ValueError:
+    except (KeyError, ValueError):
         iterations = len(lines) - 1
     try:
         residual = float(row[field]) if field is not None else None
