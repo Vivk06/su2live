@@ -1,325 +1,276 @@
-"""Command line entry point."""
+#!/usr/bin/env python
+"""Watch a run's SU2 histories in the terminal, or summarise them once.
 
-from __future__ import annotations
+    su2live follow <run_dir> [--point P ...] [--primal|--adjoint|--all]
+        [--by quantity|point] [--primal-columns C ...] [--adjoint-columns C ...]
+        [--window N] [--interval 2] [--once]
+    su2live status <run_dir> [--point P ...]
+        [--primal-columns C ...] [--adjoint-columns C ...] [--out out.png]
+    su2live columns <run_dir>
+
+``follow`` shows a status board and, under a PRIMAL and an ADJOINT heading,
+one panel per quantity (every point its own series; ``--by point`` gives one
+panel per point history instead), sized to the terminal, and redraws every
+``--interval`` seconds. ``--primal-columns`` and ``--adjoint-columns`` replace
+the default columns of a stage (``residuals`` is every ``rms[...]`` column);
+``columns`` lists what the run's histories offer. On a terminal it takes
+the alternate screen and reads keys: space pause, ``f`` quantity focus, ``p``
+point, ``a`` primal, adjoint or both, ``w`` last ``--window`` iterations or full
+history, ``q`` quit. ``--once`` and a pipe draw one plain frame and exit.
+``status`` prints one line per history: iterations, last residual against the
+floor, rate, ETA and a diagnosis; ``--out`` also writes a figure. Optimizer history is read with
+``optview`` (see docs/guides/running/learning_guide.md, "Watch a run").
+
+Exit status: 0 done, 2 usage error or no history found.
+"""
 
 import argparse
+import contextlib
 import os
-import shutil
-import signal
-import subprocess
+import re
+import select
 import sys
+import termios
 import time
-
-from . import canvas as cv
-from . import parser as ps
-from . import analysis as an
-
-ALT_ON = "\033[?1049h\033[?25l"
-ALT_OFF = "\033[?25h\033[?1049l"
-HOME = "\033[H"
-CLEAR_EOL = "\033[K"
+import tty
 
 
-class Screen:
-    """In place terminal output that leaves scrollback alone.
+def _parser():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("follow", "status"):
+        summary = "Follow live primal and adjoint histories" if name == "follow" else "Summarise each history once"
+        p = sub.add_parser(name, help=summary, description=summary)
+        p.add_argument("run_dir", help="Run directory (cases/<case>/output/<run_id>)")
+        p.add_argument("--point", action="append", default=None, help="Point ID; repeat for several (default all)")
+        p.add_argument(
+            "--primal-columns",
+            nargs="+",
+            default=None,
+            metavar="COL",
+            help="Primal columns to draw (default first residual, CL, CD, CMz); 'residuals' = all rms[...]",
+        )
+        p.add_argument(
+            "--adjoint-columns",
+            nargs="+",
+            default=None,
+            metavar="COL",
+            help="Adjoint columns to draw (default first residual, Sens_AoA, LinSolRes); 'residuals' = all rms[...]",
+        )
+    sub.add_parser(
+        "columns", help="List the columns of the run's histories", description="List the columns of the run's histories"
+    ).add_argument("run_dir", help="Run directory (cases/<case>/output/<run_id>)")
+    follow = sub.choices["follow"]
+    which = follow.add_mutually_exclusive_group()
+    which.add_argument("--primal", action="store_true", help="Primal histories only")
+    which.add_argument("--adjoint", action="store_true", help="Adjoint histories only")
+    which.add_argument("--all", action="store_true", help="Primal and adjoint histories (default)")
+    follow.add_argument(
+        "--by", choices=("quantity", "point"), default="quantity", help="Panel per quantity (default) or per point"
+    )
+    follow.add_argument(
+        "--window", type=int, default=5000, help="Last N iterations drawn (default 5000; key w toggles)"
+    )
+    follow.add_argument("--interval", type=float, default=2.0, help="Seconds between redraws (default 2)")
+    follow.add_argument("--once", action="store_true", help="Draw once and exit")
+    sub.choices["status"].add_argument("--out", default=None, help="Also write a figure of the histories")
+    run_dir = "cases/adodg1_naca0012_euler/output/run"
+    parser.formatter_class = argparse.RawDescriptionHelpFormatter
+    parser.epilog = f"Examples:\nsu2live follow {run_dir} --once\nsu2live status {run_dir}"
+    for name, child in sub.choices.items():
+        child.formatter_class = argparse.RawDescriptionHelpFormatter
+        second = " --once" if name == "follow" else " --out /tmp/status.png" if name == "status" else ""
+        second_dir = run_dir if name != "columns" else "cases/adodg2_rae2822_rans_sa/output/run"
+        child.epilog = (
+            f"Examples:\nsu2live {name} {run_dir}\nsu2live {name} {second_dir}{second}"
+        )
+    return parser
 
-    The frame is drawn where the cursor already is and redrawn by moving the
-    cursor back up over it, so everything above stays in the scrollback buffer
-    and can still be scrolled through while a run is going.
-    """
 
-    def __init__(self, inline=True):
-        self.inline = inline
-        self.active = False
-        self.prev_lines = 0
-        self.prev_size = None
+def _select(sources, args):
+    stage = "primal" if getattr(args, "primal", False) else "adjoint" if getattr(args, "adjoint", False) else None
+    chosen = [s for s in sources if (stage is None or s.stage == stage) and (not args.point or s.point in args.point)]
+    return chosen
+
+
+def _open(args):
+    """The live module, after checking the run directory exists."""
+    from . import monitor as live
+
+    if not os.path.isdir(args.run_dir):
+        sys.exit(f"watch: run directory not found: {args.run_dir}")
+    return live
+
+
+class _Screen:
+    """The alternate screen and cbreak keys of a terminal, restored on exit; a no-op without a TTY."""
+
+    def __init__(self, enabled):
+        self.enabled = enabled
+        self._saved = None
 
     def __enter__(self):
-        if self.inline:
-            sys.stdout.write("\033[?25l")          # hide cursor only
-        else:
-            sys.stdout.write(ALT_ON)
-        sys.stdout.flush()
-        self.active = True
+        if self.enabled:
+            self._saved = termios.tcgetattr(sys.stdin)
+            tty.setcbreak(sys.stdin.fileno())
+            sys.stdout.write("\033[?1049h\033[?25l\033[H")
+            sys.stdout.flush()
         return self
 
     def __exit__(self, *exc):
-        if self.active:
-            if self.inline:
-                sys.stdout.write("\033[?25h")      # show cursor
-            else:
-                sys.stdout.write(ALT_OFF)
-            sys.stdout.write("\n")
+        if self.enabled:
+            sys.stdout.write("\033[?25h\033[?1049l")
             sys.stdout.flush()
-            self.active = False
+            if self._saved is not None:
+                termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._saved)
         return False
 
+    def key(self, timeout):
+        """One pending key, or "" after ``timeout`` seconds."""
+        if not self.enabled:
+            time.sleep(timeout)
+            return ""
+        ready, _, _ = select.select([sys.stdin], [], [], timeout)
+        return os.read(sys.stdin.fileno(), 1).decode(errors="ignore") if ready else ""
+
     def draw(self, lines):
-        size = shutil.get_terminal_size((100, 30))
-
-        if not self.inline:
-            if size != self.prev_size:
-                sys.stdout.write("\033[2J")
-                self.prev_size = size
-            out = [HOME]
-            for line in lines[:size.lines]:
-                out.append(line + CLEAR_EOL + "\n")
-            sys.stdout.write("".join(out))
-            sys.stdout.flush()
-            return
-
-        # Inline: step back over the previous frame, then rewrite it.
-        lines = lines[:max(1, size.lines - 1)]
-        out = []
-        if self.prev_lines:
-            out.append(f"\033[{self.prev_lines}A")
-        out.append("\r")
-        for line in lines:
-            out.append(line + CLEAR_EOL + "\n")
-        # If this frame is shorter than the last, wipe the leftover rows.
-        extra = self.prev_lines - len(lines)
-        if extra > 0:
-            out.append((CLEAR_EOL + "\n") * extra)
-            out.append(f"\033[{extra}A")
-        sys.stdout.write("".join(out))
+        """Cursor home, each line then clear-to-end-of-line, then clear below: no flicker."""
+        sys.stdout.write("\033[H" + "".join(f"{line}\033[K\n" for line in lines[:-1]) + lines[-1] + "\033[K\033[J")
         sys.stdout.flush()
-        self.prev_lines = len(lines)
 
 
-class Pace:
-    """Measures solver speed from rows seen since monitoring began.
+def _columns(args):
+    """``{stage: [column]}`` of the columns the user chose."""
+    chosen = {"primal": args.primal_columns, "adjoint": args.adjoint_columns}
+    return {stage: names for stage, names in chosen.items() if names}
 
-    Attaching to an existing history file must not charge its old rows to the
-    time since attach, so the count starts at whatever was already there.
+
+def _check_columns(live, followers, columns, checked):
+    """Exit with the available columns when a chosen one is in no history of its stage.
+
+    A stage is checked once its histories have a header; before that the check waits.
     """
-
-    def __init__(self):
-        self.t0 = None
-        self.n0 = None
-        self.last_n = 0
-
-    def update(self, n_rows: int) -> None:
-        if self.n0 is None:
-            self.n0 = n_rows
-            self.t0 = time.time()
-        elif n_rows > self.last_n and self.t0 is None:
-            self.t0 = time.time()
-        self.last_n = n_rows
-
-    def per_iter(self):
-        if self.t0 is None or self.n0 is None:
-            return None
-        new_rows = self.last_n - self.n0
-        elapsed = time.time() - self.t0
-        if new_rows < 5 or elapsed < 1.0:
-            return None
-        return elapsed / new_rows
+    for stage, requested in columns.items():
+        if stage in checked:
+            continue
+        missing, available = live.missing_columns(followers, stage, requested)
+        if available:
+            checked.add(stage)
+        if missing:
+            sys.exit(
+                f"watch: no {stage} column {', '.join(missing)}; available: {', '.join(available)}"
+                " (su2live columns <run_dir>)"
+            )
 
 
-def build_frame(hist, title, target, tail, window, started, size,
-                max_height=None, only=None):
-    series, xs = hist.window(window, only)
-    if not series:
-        return [f"{cv.DIM}{title}{cv.RESET}", "", "  waiting for output..."]
-
-    width = max(20, min(size.columns - 12, 200))
-    overhead = 6 + len(tail)
-    cap = max_height or 26
-    height = max(5, min(size.lines - overhead, cap))
-
-    notes = []
-    primary = series[0]
-    diag = an.analyse(xs, primary[1], target)
-    line = an.summary_line(diag, primary[1][-1], target)
-
-    per_iter = started.per_iter() if isinstance(started, Pace) else None
-    if per_iter:
-        bits = [f"{1 / per_iter:.0f} it/s"]
-        if diag.eta:
-            eta_t = an.fmt_eta_seconds(diag.eta, per_iter)
-            if eta_t:
-                bits.append(eta_t)
-        line = f"{line}   {cv.DIM}{'   '.join(bits)}{cv.RESET}"
-    notes.append(line)
-
-    head = f"{title}    iter {hist.iters[-1]:,}"
-    if target is not None:
-        head += f"    target {target:g}"
-
-    lines = cv.frame(series, xs, width, height, head,
-                     annotations=notes)
-    if tail:
-        lines.append("")
-        for t in tail:
-            lines.append(f"{cv.DIM}{t[:size.columns - 1]}{cv.RESET}")
-    return lines
+def _handle(key, view, live, followers):
+    """Apply one key to the view; returns False to quit."""
+    if key == "q":
+        return False
+    if key == " ":
+        view.paused = not view.paused
+    elif key == "f":
+        view.cycle_focus(len(live.quantities(list(followers.values()), view)))
+    elif key == "p":
+        view.cycle_point(sorted({f.source.point for f in followers.values()}))
+    elif key == "a":
+        view.cycle_stage(sorted({f.source.stage for f in followers.values()}, reverse=True))
+    elif key == "w":
+        view.window_on = not view.window_on
+    return True
 
 
-def run_follow(path, interval, window, target, inline=True, height=None,
-               only=None):
-    hist = ps.History(path)
-    pace = Pace()
-    max_height = height or (14 if inline else 26)
-    with Screen(inline=inline) as screen:
-        try:
-            last = 0.0
+def follow(args):
+    """Draw the selected histories, redrawing until quit or Ctrl-C (or once)."""
+    live = _open(args)
+    interactive = not args.once and sys.stdout.isatty() and sys.stdin.isatty()
+    columns = _columns(args)
+    checked = set()
+    view = live.View(by=args.by, columns=columns, window=args.window)
+    info = live.run_info(args.run_dir)
+    followers = {}
+
+    def refresh():
+        # A run that starts after the viewer: look for new histories each pass.
+        for source in _select(live.discover(args.run_dir), args):
+            followers.setdefault((source.path, source.stage, source.point), live.Follower(source))
+        for item in followers.values():
+            item.poll()
+        _check_columns(live, list(followers.values()), columns, checked)
+
+    def frame():
+        lines = live.build_frame(
+            args.run_dir,
+            list(followers.values()),
+            live.point_records(args.run_dir),
+            view,
+            info,
+            live.terminal_size(),
+            color=interactive,
+        )
+        return lines
+
+    if not interactive:
+        with contextlib.suppress(KeyboardInterrupt):
             while True:
-                hist.poll()
-                pace.update(len(hist.iters))
-                now = time.time()
-                if now - last >= interval:
-                    size = shutil.get_terminal_size((100, 30))
-                    screen.draw(build_frame(
-                        hist, os.path.basename(path), target, [], window,
-                        pace, size, max_height, only))
-                    last = now
-                time.sleep(min(interval / 3, 0.15))
-        except KeyboardInterrupt:
-            pass
-    report(hist, path, target, only)
+                refresh()
+                text = "\n".join(frame()) if followers else f"no SU2 history found under {args.run_dir} yet"
+                print(re.sub(r"\033\[[0-9;?]*[A-Za-z]", "", text), flush=True)
+                if args.once:
+                    for stage in sorted(set(columns) - checked):
+                        print(f"watch: no {stage} history with data yet; its columns are not checked", file=sys.stderr)
+                    return 0 if followers else 2
+                time.sleep(args.interval)
+        return 0
+    with contextlib.suppress(KeyboardInterrupt), _Screen(interactive) as screen:
+        next_poll = 0.0
+        while True:
+            now = time.monotonic()
+            if not view.paused and now >= next_poll:
+                refresh()
+                next_poll = now + args.interval
+                screen.draw(frame())
+            key = screen.key(min(0.2, args.interval))
+            if key:
+                if not _handle(key, view, live, followers):
+                    break
+                screen.draw(frame())
+    return 0
 
 
-def run_wrap(exe, cfg, interval, window, tail_lines, inline=True,
-             height=None, only=None):
-    workdir = os.path.dirname(os.path.abspath(cfg)) or "."
-    hist_file = ps.history_path(cfg, workdir)
-    target = ps.convergence_target(cfg)
-
-    # Move any previous history aside so we plot only this run.
-    if os.path.exists(hist_file):
-        try:
-            os.replace(hist_file, hist_file + ".prev")
-        except OSError:
-            pass
-
-    proc = subprocess.Popen(
-        [exe, os.path.basename(cfg)],
-        cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, bufsize=1,
-    )
-
-    hist = ps.History(hist_file)
-    tail: list[str] = []
-    pace = Pace()
-    max_height = height or (14 if inline else 26)
-    title = os.path.basename(cfg)
-
-    with Screen(inline=inline) as screen:
-        try:
-            last = 0.0
-            for line in proc.stdout:
-                line = line.rstrip("\n")
-                if line.strip():
-                    tail.append(line)
-                    if tail_lines and len(tail) > tail_lines:
-                        del tail[:-tail_lines]
-                hist.poll()
-                pace.update(len(hist.iters))
-                now = time.time()
-                if now - last >= interval:
-                    size = shutil.get_terminal_size((100, 30))
-                    screen.draw(build_frame(
-                        hist, title, target, tail[-tail_lines:] if tail_lines
-                        else [], window, pace, size, max_height, only))
-                    last = now
-            proc.wait()
-        except KeyboardInterrupt:
-            proc.send_signal(signal.SIGINT)
-            proc.wait()
-
-    hist.poll()
-    report(hist, hist_file, target, only)
-    return proc.returncode
+def status(args):
+    """Print one line per history; ``--out`` writes the figure."""
+    live = _open(args)
+    followers = [live.Follower(s) for s in _select(live.discover(args.run_dir), args)]
+    if not followers:
+        print(f"watch: no SU2 history found under {args.run_dir}", file=sys.stderr)
+        return 2
+    for item in followers:
+        item.poll()
+    columns = _columns(args)
+    _check_columns(live, followers, columns, set())
+    records = live.point_records(args.run_dir)
+    print("\n".join(live.status_lines(followers, records, live.run_info(args.run_dir).floors)))
+    if args.out:
+        live.write_png(followers, records, args.out, columns)
+        print(f"wrote {args.out}")
+    return 0
 
 
-def report(hist, path, target, only=None):
-    """Static summary printed after the live view is torn down."""
-    if not hist.iters:
-        print(f"no residual data read from {path}")
-        return
-    print(f"{len(hist.iters):,} rows from {os.path.basename(path)}, "
-          f"last iteration {hist.iters[-1]:,}")
-    series = hist.select(only)
-    for label, ys in series:
-        print(f"  {label:<10} {ys[-1]:>12.6f}   min {min(ys):>12.6f}")
-    if series:
-        diag = an.analyse(hist.iters, series[0][1], target)
-        print()
-        print("  " + an.summary_line(diag, series[0][1][-1], target))
+def list_columns(args):
+    """Print the columns of each stage's histories with their meaning."""
+    live = _open(args)
+    lines = live.columns_report(args.run_dir)
+    if not lines:
+        print(f"watch: no SU2 history found under {args.run_dir}", file=sys.stderr)
+        return 2
+    print("\n".join(lines))
+    return 0
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(
-        prog="su2live",
-        description="Live terminal residual plots for SU2.")
-    ap.add_argument("config", nargs="?",
-                    help="SU2 config to run and monitor")
-    ap.add_argument("--file", "-f",
-                    help="follow an existing history csv instead of running")
-    ap.add_argument("--exec", "-e", dest="exe", default="SU2_CFD",
-                    help="solver executable (default: SU2_CFD)")
-    ap.add_argument("--interval", "-i", type=float, default=0.25,
-                    help="seconds between redraws (default: 0.25)")
-    ap.add_argument("--window", "-w", type=int, default=0,
-                    help="plot only the last N iterations (default: all)")
-    ap.add_argument("--tail", "-t", type=int, default=5,
-                    help="lines of solver output to show (default: 5)")
-    ap.add_argument("--target", type=float, default=None,
-                    help="convergence target, overrides CONV_RESIDUAL_MINVAL")
-
-    mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--inline", dest="inline", action="store_true",
-                      default=True,
-                      help="draw in place, keeping scrollback (default)")
-    mode.add_argument("--fullscreen", "-F", dest="inline",
-                      action="store_false",
-                      help="take over the terminal, restoring it on exit")
-    ap.add_argument("--height", "-H", type=int, default=None,
-                    help="plot height in rows (default: 14 inline, 26 full)")
-    ap.add_argument("--only", "-o", default=None,
-                    help="comma separated residuals to plot, e.g. Rho,RhoE. "
-                         "Use --list to see what a run offers")
-    ap.add_argument("--list", "-l", action="store_true",
-                    help="list the residual columns in a history file and exit")
-    args = ap.parse_args(argv)
-
-    only = [c for c in args.only.split(",")] if args.only else None
-
-    if args.list:
-        path = args.file or (ps.history_path(args.config)
-                             if args.config else None)
-        if not path or not os.path.exists(path):
-            print("give --file, or a config whose history file exists",
-                  file=sys.stderr)
-            return 1
-        hist = ps.History(path)
-        hist.poll()
-        cols = hist.available()
-        if not cols:
-            print(f"no residual columns found in {path}")
-            return 1
-        print(f"{path}:")
-        for c in cols:
-            print(f"  {c}")
-        return 0
-
-    if args.file:
-        run_follow(args.file, args.interval, args.window, args.target,
-                   inline=args.inline, height=args.height, only=only)
-        return 0
-
-    if not args.config:
-        ap.error("give a config to run, or --file to follow one")
-    if not os.path.exists(args.config):
-        print(f"no such config: {args.config}", file=sys.stderr)
-        return 1
-    if shutil.which(args.exe) is None:
-        print(f"{args.exe} not found on PATH", file=sys.stderr)
-        return 1
-
-    return run_wrap(args.exe, args.config, args.interval, args.window,
-                    args.tail, inline=args.inline, height=args.height,
-                    only=only)
+    args = _parser().parse_args(argv)
+    return {"follow": follow, "status": status, "columns": list_columns}[args.command](args)
 
 
 if __name__ == "__main__":
