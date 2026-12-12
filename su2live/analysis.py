@@ -33,8 +33,8 @@ RESET = "\033[0m"
 @dataclass
 class Diagnosis:
     status: str
-    rate: float           # decades per 1000 iterations (negative = improving)
-    eta: int | None       # iterations to target, None if not applicable
+    rate: float  # decades per 1000 iterations (negative = improving)
+    eta: int | None  # iterations to target, None if not applicable
     note: str = ""
 
     @property
@@ -54,6 +54,23 @@ def slope(xs, ys) -> float:
     return num / den if den else 0.0
 
 
+def _band_crossings(ys, level, half_band) -> int:
+    """Crossings of ``level`` that first leave a band of ``half_band`` on the other side (hysteresis)."""
+    side = 0
+    count = 0
+    for y in ys:
+        if y > level + half_band:
+            new = 1
+        elif y < level - half_band:
+            new = -1
+        else:
+            continue
+        if side and new != side:
+            count += 1
+        side = new
+    return count
+
+
 def analyse(iters, values, target=None, window=None) -> Diagnosis:
     """Classify recent behaviour of one residual series."""
     n = len(values)
@@ -62,8 +79,7 @@ def analyse(iters, values, target=None, window=None) -> Diagnosis:
     # parses happily, so drop non-finite samples before anything else.
     # Their presence is itself the diagnosis.
     if n and not math.isfinite(values[-1]):
-        return Diagnosis(DIVERGING, 0.0, None,
-                         "residual is not finite (nan or inf)")
+        return Diagnosis(DIVERGING, 0.0, None, "residual is not finite (nan or inf)")
 
     clean = [(x, y) for x, y in zip(iters, values) if math.isfinite(y)]
     if len(clean) < 20:
@@ -89,46 +105,35 @@ def analyse(iters, values, target=None, window=None) -> Diagnosis:
 
     # Identical to floating point precision: the solution has stopped moving.
     if span < 1e-9:
-        return Diagnosis(FROZEN, 0.0, None,
-                         "residual identical over "
-                         f"{len(ys)} iterations")
+        return Diagnosis(FROZEN, 0.0, None, f"residual identical over {len(ys)} iterations")
 
-    m = slope(xs, ys) * 1000.0     # decades per 1000 iterations
+    m = slope(xs, ys) * 1000.0  # decades per 1000 iterations
 
     # An oscillation crosses its own mean repeatedly while the endpoints stay
     # at a similar level. Check that before trusting the sign of the slope:
     # a window landing on one limb of a cycle looks like a clean trend.
     mean_level = sum(ys) / len(ys)
-    crossings = sum(
-        1 for a, b in zip(ys, ys[1:])
-        if (a - mean_level) * (b - mean_level) < 0
-    )
+    crossings = sum(1 for a, b in zip(ys, ys[1:]) if (a - mean_level) * (b - mean_level) < 0)
     net = abs(ys[-1] - ys[0])
     if crossings >= 4 and span > 0.15 and net < span * 0.6:
-        return Diagnosis(CYCLING, m, None,
-                         f"oscillating +/-{span / 2:.2f} about {mean_level:.2f}")
+        return Diagnosis(CYCLING, m, None, f"oscillating +/-{span / 2:.2f} about {mean_level:.2f}")
 
     # A slow oscillation can fill the whole window with one limb, which looks
     # like a clean trend. Compare against the longer history: if the residual
     # has been wandering inside a band it has not entered before, and has made
     # no net progress over that band, it is cycling rather than trending.
     if n >= window * 2:
-        long_ys = values[-window * 3:]
+        long_ys = values[-window * 3 :]
         long_span = max(long_ys) - min(long_ys)
         long_net = abs(long_ys[-1] - long_ys[0])
         level = sum(long_ys) / len(long_ys)
-        # Crossing the mean repeatedly is the signature of an oscillation.
-        # Comparing endpoints alone is not enough: a window ending part way
-        # up a limb shows a large net change despite going nowhere.
-        long_cross = sum(
-            1 for a, b in zip(long_ys, long_ys[1:])
-            if (a - level) * (b - level) < 0
-        )
-        if long_span > 0.3 and (long_cross >= 2
-                                or long_net < long_span * 0.35):
-            return Diagnosis(
-                CYCLING, m, None,
-                f"oscillating +/-{long_span / 2:.2f} about {level:.2f}")
+        # Crossing the mean repeatedly is the signature of an oscillation, but
+        # noise on a steady descent crosses it too. Count crossings through a
+        # band around the mean (a fraction of the span) and require that the
+        # history made no net progress, like the short-window rule.
+        long_cross = _band_crossings(long_ys, level, 0.15 * long_span)
+        if long_span > 0.3 and long_net < long_span * 0.6 and (long_cross >= 2 or long_net < long_span * 0.35):
+            return Diagnosis(CYCLING, m, None, f"oscillating +/-{long_span / 2:.2f} about {level:.2f}")
 
     if m > 0.01:
         return Diagnosis(DIVERGING, m, None, "residual increasing")

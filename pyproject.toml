@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "su2live"
-version = "0.3.0"
+version = "0.1.0"
 description = "Live terminal residual plots for SU2 CFD runs"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Suvam Samanta" }]
 keywords = ["su2", "cfd", "residuals", "monitoring", "terminal"]
@@ -19,6 +19,9 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = []
+
+[project.optional-dependencies]
+png = ["matplotlib>=3.8"]
 
 [project.urls]
 Homepage = "https://github.com/Syphonicc/su2live"
