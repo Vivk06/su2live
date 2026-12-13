@@ -2,8 +2,7 @@
 
 __version__ = "0.1.2"
 
-from .parser import History, history_path, convergence_target
-from .analysis import analyse, Diagnosis
+from .analysis import Diagnosis, analyse
 from .history import (
     HistoryError,
     parse_history_row,
@@ -13,9 +12,20 @@ from .history import (
     read_history_tail,
     split_header,
 )
+from .parser import History, convergence_target, history_path
 
 __all__ = [
-    "History", "history_path", "convergence_target", "analyse", "Diagnosis",
-    "HistoryError", "parse_history_row", "read_history", "read_history_lines",
-    "read_history_rows", "read_history_tail", "split_header", "__version__",
+    "Diagnosis",
+    "History",
+    "HistoryError",
+    "__version__",
+    "analyse",
+    "convergence_target",
+    "history_path",
+    "parse_history_row",
+    "read_history",
+    "read_history_lines",
+    "read_history_rows",
+    "read_history_tail",
+    "split_header",
 ]

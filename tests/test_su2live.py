@@ -1,9 +1,7 @@
-"""Regression tests. Run with `python -m pytest` or `python tests/test_su2live.py`.
+"""Check residual classification against observed SU2 history patterns.
 
-The classification cases are drawn from real behaviour seen on SU2 test cases:
-a clean convergence, a residual frozen to ten significant figures at too high a
-CFL, an adaptive CFL limit cycle, a diverging preconditioner, and a case that
-converges honestly but very slowly.
+The cases cover convergence, a frozen residual at high CFL, an adaptive CFL
+cycle, a diverging preconditioner and slow convergence.
 """
 
 import math
@@ -13,18 +11,18 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from su2live.analysis import analyse, slope  # noqa: E402
-from su2live.parser import History  # noqa: E402
+from su2live.analysis import analyse, slope
+from su2live.parser import History
 
 STEADY = list(range(3000))
 
 
 def exp_decay(n=3000, tau=1800, floor=-12.0, start=-2.0):
-    return [start + (floor - start) * (1 - math.exp(-i / tau))
-            for i in range(n)]
+    return [start + (floor - start) * (1 - math.exp(-i / tau)) for i in range(n)]
 
 
 # ------------------------------------------------------------- classification
+
 
 def test_converging():
     assert analyse(STEADY, exp_decay(), -12).status == "converging"
@@ -34,12 +32,13 @@ def test_slow_but_converging():
     ys = [-6 - 4 * (1 - math.exp(-i / 28000)) for i in STEADY]
     d = analyse(STEADY, ys, -12)
     assert d.status == "converging"
-    assert d.eta and d.eta > 10000       # honest about how far off it is
+    assert d.eta and d.eta > 10000  # the estimate remains above 10,000 iterations
 
 
 def test_frozen():
-    ys = [-7.580046571 if i > 800 else -2 - 6 * (1 - math.exp(-i / 300))
-          for i in STEADY]
+    ys = [
+        -7.580046571 if i > 800 else -2 - 6 * (1 - math.exp(-i / 300)) for i in STEADY
+    ]
     assert analyse(STEADY, ys, -12).status == "frozen"
 
 
@@ -77,6 +76,7 @@ def test_nan_early_then_finite():
 
 # --------------------------------------------------------------- unsteady x
 
+
 def test_constant_iteration_column():
     """Unsteady runs writing one row per time step leave Inner_Iter constant,
     which gives a zero denominator in the slope fit."""
@@ -102,8 +102,10 @@ def test_slope_handles_degenerate_x():
 
 # ------------------------------------------------------------------- parsing
 
-HEADER = ('"Time_Iter","Outer_Iter","Inner_Iter",    "rms[Rho]"    ,'
-          '    "rms[RhoU]"   ,    "rms[RhoV]"   ,    "rms[RhoE]"    ')
+HEADER = (
+    '"Time_Iter","Outer_Iter","Inner_Iter",    "rms[Rho]"    ,'
+    '    "rms[RhoU]"   ,    "rms[RhoV]"   ,    "rms[RhoE]"    '
+)
 
 
 def write_history(rows, unsteady=False):
@@ -113,8 +115,10 @@ def write_history(rows, unsteady=False):
         for i in range(rows):
             t, k = (i // 15, i % 15) if unsteady else (0, i)
             b = -2 - 7 * (1 - math.exp(-i / 500))
-            f.write("%12d,           0,%12d,%18.9f,%18.9f,%18.9f,%18.9f\n"
-                    % (t, k, b, b + 2, b + 1.5, b + 3.5))
+            f.write(
+                f"{t:12d},           0,{k:12d},{b:18.9f},"
+                f"{b + 2:18.9f},{b + 1.5:18.9f},{b + 3.5:18.9f}\n"
+            )
     return path
 
 
@@ -134,8 +138,9 @@ def test_unsteady_axis_is_monotonic():
     try:
         h = History(path)
         h.poll()
-        assert all(b >= a for a, b in zip(h.iters, h.iters[1:])), \
+        assert all(b >= a for a, b in zip(h.iters, h.iters[1:])), (
             "x axis must not go backwards on unsteady runs"
+        )
         assert len(set(h.iters)) > 1, "x axis must not be constant"
     finally:
         os.unlink(path)
@@ -149,9 +154,11 @@ def test_incremental_read():
         h.poll()
         first = len(h.iters)
         with open(path, "a") as f:
-            f.write("           0,           0,          99,"
-                    "       -9.000000000,       -7.000000000,"
-                    "       -7.500000000,       -5.500000000\n")
+            f.write(
+                "           0,           0,          99,"
+                "       -9.000000000,       -7.000000000,"
+                "       -7.500000000,       -5.500000000\n"
+            )
         h.poll()
         assert len(h.iters) == first + 1
         h.poll()

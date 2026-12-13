@@ -1,13 +1,12 @@
-"""Reading meaning out of a residual history.
+"""Classify SU2 residual trends and estimate iterations to a target.
 
-Watching a number scroll past tells you less than it should. These helpers
-answer the questions you actually ask while a case runs: is it converging, how
-fast, when will it finish, and if it is not converging, what is it doing
-instead.
+The diagnosis identifies convergence, stalls, divergence, cycles and frozen
+residuals from the available history.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 
@@ -98,14 +97,16 @@ def analyse(iters, values, target=None, window=None) -> Diagnosis:
     # x is either constant or a sawtooth. Neither describes progress, and a
     # least squares fit against them is meaningless. Fall back to position in
     # the series, which is monotonic by construction.
-    if len(set(xs)) < 2 or any(b < a for a, b in zip(xs, xs[1:])):
+    if len(set(xs)) < 2 or any(b < a for a, b in itertools.pairwise(xs)):
         xs = list(range(len(ys)))
 
     span = max(ys) - min(ys)
 
     # Identical to floating point precision: the solution has stopped moving.
     if span < 1e-9:
-        return Diagnosis(FROZEN, 0.0, None, f"residual identical over {len(ys)} iterations")
+        return Diagnosis(
+            FROZEN, 0.0, None, f"residual identical over {len(ys)} iterations"
+        )
 
     m = slope(xs, ys) * 1000.0  # decades per 1000 iterations
 
@@ -113,10 +114,14 @@ def analyse(iters, values, target=None, window=None) -> Diagnosis:
     # at a similar level. Check that before trusting the sign of the slope:
     # a window landing on one limb of a cycle looks like a clean trend.
     mean_level = sum(ys) / len(ys)
-    crossings = sum(1 for a, b in zip(ys, ys[1:]) if (a - mean_level) * (b - mean_level) < 0)
+    crossings = sum(
+        1 for a, b in itertools.pairwise(ys) if (a - mean_level) * (b - mean_level) < 0
+    )
     net = abs(ys[-1] - ys[0])
     if crossings >= 4 and span > 0.15 and net < span * 0.6:
-        return Diagnosis(CYCLING, m, None, f"oscillating +/-{span / 2:.2f} about {mean_level:.2f}")
+        return Diagnosis(
+            CYCLING, m, None, f"oscillating +/-{span / 2:.2f} about {mean_level:.2f}"
+        )
 
     # A slow oscillation can fill the whole window with one limb, which looks
     # like a clean trend. Compare against the longer history: if the residual
@@ -132,8 +137,17 @@ def analyse(iters, values, target=None, window=None) -> Diagnosis:
         # band around the mean (a fraction of the span) and require that the
         # history made no net progress, like the short-window rule.
         long_cross = _band_crossings(long_ys, level, 0.15 * long_span)
-        if long_span > 0.3 and long_net < long_span * 0.6 and (long_cross >= 2 or long_net < long_span * 0.35):
-            return Diagnosis(CYCLING, m, None, f"oscillating +/-{long_span / 2:.2f} about {level:.2f}")
+        if (
+            long_span > 0.3
+            and long_net < long_span * 0.6
+            and (long_cross >= 2 or long_net < long_span * 0.35)
+        ):
+            return Diagnosis(
+                CYCLING,
+                m,
+                None,
+                f"oscillating +/-{long_span / 2:.2f} about {level:.2f}",
+            )
 
     if m > 0.01:
         return Diagnosis(DIVERGING, m, None, "residual increasing")

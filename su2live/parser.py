@@ -23,7 +23,7 @@ class History:
         self.keep: list[tuple[int, str]] = []
         self.iters: list[int] = []
         self.cols: dict[str, list[float]] = {}
-        self.iter_index = 2       # Inner_Iter, corrected once a header is seen
+        self.iter_index = 2  # Inner_Iter, corrected once a header is seen
         self.iter_name = "Inner_Iter"
         self.candidates: dict[str, int] = {}
         self.alt: dict[str, list[int]] = {}
@@ -40,8 +40,9 @@ class History:
     def _adopt_header(self, fields: list[str]) -> None:
         self.header = fields
         self.keep = [
-            (i, name) for i, name in enumerate(fields)
-            if name.startswith("rms[") or name.startswith("max[")
+            (i, name)
+            for i, name in enumerate(fields)
+            if name.startswith(("rms[", "max["))
         ]
         for _, name in self.keep:
             self.cols.setdefault(name, [])
@@ -90,7 +91,7 @@ class History:
             return 0
 
         lines = (self.leftover + chunk).split("\n")
-        self.leftover = lines.pop()    # possibly partial trailing line
+        self.leftover = lines.pop()  # possibly partial trailing line
 
         added = 0
         for line in lines:
@@ -146,10 +147,12 @@ class History:
         if self._x_checked or len(self.iters) < 30:
             return
         self._x_checked = True
-        if all(b >= a for a, b in zip(self.iters, self.iters[1:])) \
-                and len(set(self.iters)) > 1:
+        if (
+            all(b >= a for a, b in zip(self.iters, self.iters[1:]))
+            and len(set(self.iters)) > 1
+        ):
             self.alt.clear()
-            return                      # already monotonic, nothing to do
+            return  # already monotonic, nothing to do
         # Rebuild the axis from data already held rather than rereading the
         # file: the read position has moved on and resetting would drop
         # everything collected so far.
@@ -163,7 +166,7 @@ class History:
                     self.iters[:] = col
                     self.alt.clear()
                     return
-        self.iter_name = "row"          # fall back to row number
+        self.iter_name = "row"  # fall back to row number
         self.iters[:] = list(range(len(self.iters)))
         self.alt.clear()
 
@@ -197,8 +200,8 @@ class History:
     def select(self, wanted: list[str] | None):
         """Filter series by short name, case insensitively.
 
-        Unknown names are ignored rather than raising, because a column may
-        simply not have appeared yet when the run is just starting.
+        A column can appear after the first history rows, so unknown names
+        leave the selection empty until the column arrives.
         """
         series = self.residuals
         if not wanted:
@@ -219,6 +222,7 @@ class History:
 
 
 # ------------------------------------------------------------------ config
+
 
 def read_option(cfg_path: str, option: str, default=None):
     """Pull a single option value out of an SU2 config file."""

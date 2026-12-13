@@ -40,29 +40,29 @@ import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from .history import parse_history_row, split_header
 from . import analysis, canvas
+from .history import parse_history_row, split_header
 
 __all__ = [
-    "Source",
     "Follower",
-    "discover",
-    "point_records",
-    "stage_specs",
-    "missing_columns",
-    "quantities",
-    "primal_panels",
-    "adjoint_panels",
-    "columns_report",
-    "read_header",
     "RunInfo",
+    "Source",
     "View",
-    "run_info",
+    "adjoint_panels",
     "build_frame",
+    "columns_report",
+    "discover",
+    "missing_columns",
+    "point_records",
+    "primal_panels",
+    "quantities",
+    "read_header",
     "render_panels",
+    "run_info",
+    "stage_specs",
     "status_lines",
-    "write_png",
     "terminal_size",
+    "write_png",
 ]
 
 PRIMAL = "primal"
@@ -160,7 +160,11 @@ def _evaluation(run_dir, points):
         stage_name = os.path.basename(os.path.dirname(path))
         stage = PRIMAL if stage_name.startswith(PRIMAL) else ADJOINT
         point = next((p for p in points if stage_name.endswith(f"_{p}")), stage_name)
-        label = stage_name[len("adjoint_") : -len(point) - 1] if stage == ADJOINT and point != stage_name else ""
+        label = (
+            stage_name[len("adjoint_") : -len(point) - 1]
+            if stage == ADJOINT and point != stage_name
+            else ""
+        )
         found.append(Source(point, stage, path, "evaluation", label))
     return found
 
@@ -171,7 +175,9 @@ def _generic(run_dir):
     for path in sorted(glob.glob(os.path.join(run_dir, "*history*.csv"))):
         stem = os.path.basename(path)[:-4]
         stage = ADJOINT if "adj" in stem.lower() else PRIMAL
-        point = stem.removeprefix("history_").removeprefix("adj_") or os.path.basename(run_dir)
+        point = stem.removeprefix("history_").removeprefix("adj_") or os.path.basename(
+            run_dir
+        )
         found.append(Source(point, stage, path, "generic"))
     return found
 
@@ -179,7 +185,12 @@ def _generic(run_dir):
 def discover(run_dir):
     """The history files of ``run_dir`` as :class:`Source` entries (live, else final, else evaluation)."""
     points = sorted(point_records(run_dir))
-    return _live(run_dir) or _final(run_dir) or _evaluation(run_dir, points) or _generic(run_dir)
+    return (
+        _live(run_dir)
+        or _final(run_dir)
+        or _evaluation(run_dir, points)
+        or _generic(run_dir)
+    )
 
 
 def point_records(run_dir):
@@ -222,7 +233,11 @@ def _title(source, records):
 def _floor(source, records, floors=None):
     """The floor of the last solve record of the history, else the run configuration's."""
     record = _last_record(records, source)
-    if record and record.get("kind") == source.stage and record.get("floor") is not None:
+    if (
+        record
+        and record.get("kind") == source.stage
+        and record.get("floor") is not None
+    ):
         return record["floor"]
     return (floors or {}).get(source.stage)
 
@@ -255,10 +270,14 @@ def run_info(run_dir):
     floors = {
         stage: float(solver[stage]["conv_residual_minval"])
         for stage in (PRIMAL, ADJOINT)
-        if isinstance(solver.get(stage), dict) and "conv_residual_minval" in solver[stage]
+        if isinstance(solver.get(stage), dict)
+        and "conv_residual_minval" in solver[stage]
     }
     return RunInfo(
-        config.get("output", {}).get("run_id", run_id), config.get("execution", {}).get("task", ""), started, floors
+        config.get("output", {}).get("run_id", run_id),
+        config.get("execution", {}).get("task", ""),
+        started,
+        floors,
     )
 
 
@@ -303,7 +322,9 @@ class Follower:
                 else:
                     header = None
                 if self._header is not None and (
-                    stat.st_ino != self._inode or stat.st_size < self._offset or header != self._header
+                    stat.st_ino != self._inode
+                    or stat.st_size < self._offset
+                    or header != self._header
                 ):
                     self._reset()
                 if header is None:
@@ -411,8 +432,12 @@ def missing_columns(followers, stage, requested):
     names = _stage_names(followers, stage)
     if not names:
         return [], []
-    missing = [t for t in requested or [] if t.lower() != RESIDUALS and not _lookup(names, t)]
-    if RESIDUALS in [t.lower() for t in requested or []] and not _first_residual_name(names):
+    missing = [
+        t for t in requested or [] if t.lower() != RESIDUALS and not _lookup(names, t)
+    ]
+    if RESIDUALS in [t.lower() for t in requested or []] and not _first_residual_name(
+        names
+    ):
         missing.append(RESIDUALS)
     return missing, names
 
@@ -486,14 +511,22 @@ def _sparkline(values, width):
     for b in range(bins):
         chunk = [
             v
-            for v in values[b * len(values) // bins : max(b * len(values) // bins + 1, (b + 1) * len(values) // bins)]
+            for v in values[
+                b * len(values) // bins : max(
+                    b * len(values) // bins + 1, (b + 1) * len(values) // bins
+                )
+            ]
             if math.isfinite(v)
         ]
         if not chunk:
             out.append(" ")
             continue
         level = sum(chunk) / len(chunk)
-        out.append(_SPARK[0] if hi - lo < 1e-12 else _SPARK[min(7, int((level - lo) / (hi - lo) * 8))])
+        out.append(
+            _SPARK[0]
+            if hi - lo < 1e-12
+            else _SPARK[min(7, int((level - lo) / (hi - lo) * 8))]
+        )
     return "".join(out)
 
 
@@ -541,14 +574,17 @@ def _chosen(followers, view):
     return [
         f
         for f in followers
-        if (view.stage is None or f.source.stage == view.stage) and (view.point is None or f.source.point == view.point)
+        if (view.stage is None or f.source.stage == view.stage)
+        and (view.point is None or f.source.point == view.point)
     ]
 
 
 def quantities(followers, view):
     """All quantity panels of the stages and point ``view`` shows, primal first."""
     chosen = _chosen(followers, view)
-    return primal_panels(chosen, view.columns.get(PRIMAL)) + adjoint_panels(chosen, view.columns.get(ADJOINT))
+    return primal_panels(chosen, view.columns.get(PRIMAL)) + adjoint_panels(
+        chosen, view.columns.get(ADJOINT)
+    )
 
 
 def _is_residual(key):
@@ -565,11 +601,17 @@ def _quantity_panel(quantity, ids, width, height, window):
     first = max(0, total - window) if window else 0
     longest = total - first
     drawn = [f for f in members if f.count > first]
-    ended = [f"{_series_label(f.source)} ended at {f.count}" for f in members if f.count <= first]
+    ended = [
+        f"{_series_label(f.source)} ended at {f.count}"
+        for f in members
+        if f.count <= first
+    ]
     series, colors = [], []
     for f in drawn:
         for column in _series_columns(f, quantity.key):
-            label = _series_label(f.source) + (f" {column}" if quantity.key == RESIDUALS else "")
+            label = _series_label(f.source) + (
+                f" {column}" if quantity.key == RESIDUALS else ""
+            )
             series.append((label, f.columns[column][first:]))
             colors.append(len(colors) if quantity.key == RESIDUALS else ids[id(f)])
     head = (
@@ -593,7 +635,12 @@ def _quantity_panel(quantity, ids, width, height, window):
         longest_member = max(members, key=lambda f: f.count)
         column = _series_columns(longest_member, quantity.key)[0]
         lines.insert(
-            1, "  " + _DIM + "full history " + _RESET + _sparkline(longest_member.columns[column], max(10, width - 20))
+            1,
+            "  "
+            + _DIM
+            + "full history "
+            + _RESET
+            + _sparkline(longest_member.columns[column], max(10, width - 20)),
         )
     return lines
 
@@ -644,12 +691,20 @@ class View:
 
     def cycle_point(self, points):
         order = [None] + list(points)
-        self.point = order[(order.index(self.point) + 1) % len(order)] if self.point in order else None
+        self.point = (
+            order[(order.index(self.point) + 1) % len(order)]
+            if self.point in order
+            else None
+        )
 
     def cycle_stage(self, stages=(PRIMAL, ADJOINT)):
         """Next of: both stages, then each stage in ``stages`` (the stages that have data)."""
         order = [None] + (list(stages) if len(stages) > 1 else [])
-        self.stage = order[(order.index(self.stage) + 1) % len(order)] if self.stage in order else None
+        self.stage = (
+            order[(order.index(self.stage) + 1) % len(order)]
+            if self.stage in order
+            else None
+        )
 
     @property
     def effective_window(self):
@@ -702,7 +757,9 @@ def _event_line(records, width):
     events = _events(records)[-3:]
     if not events:
         return f"{_DIM}events: none recorded{_RESET}"
-    text = "  |  ".join(f"{datetime.fromtimestamp(t):%H:%M:%S} {name}" for t, name in events)
+    text = "  |  ".join(
+        f"{datetime.fromtimestamp(t):%H:%M:%S} {name}" for t, name in events
+    )
     return f"{_DIM}events: {_RESET}{text}"
 
 
@@ -745,11 +802,18 @@ def _rows(followers, records, floors=None, run_live=False, now=None):
         record = _last_record(records, follower.source)
         fresh = follower.mtime is not None and now - follower.mtime < 90
         live = run_live and fresh and follower.source.origin == "live"
-        elapsed = follower.watched_seconds if live else (record or {}).get("elapsed_s") if record else None
+        elapsed = (
+            follower.watched_seconds
+            if live
+            else (record or {}).get("elapsed_s")
+            if record
+            else None
+        )
         rows.append(
             _Row(
                 follower.source.point,
-                follower.source.stage + (f" {follower.source.label}" if follower.source.label else ""),
+                follower.source.stage
+                + (f" {follower.source.label}" if follower.source.label else ""),
                 follower.count,
                 last,
                 floor,
@@ -787,17 +851,42 @@ def _row_cells(row):
         text = diagnosis.status + (f" ({diagnosis.note})" if diagnosis.note else "")
     if failed and row.record.get("error"):
         text = str(row.record["error"])
-    return [row.point, row.stage, str(row.iterations), residual, floor, rate, eta, elapsed, state, text], failed
+    return [
+        row.point,
+        row.stage,
+        str(row.iterations),
+        residual,
+        floor,
+        rate,
+        eta,
+        elapsed,
+        state,
+        text,
+    ], failed
 
 
-_HEAD = ["point", "history", "iters", "residual", "floor", "dec/1k", "eta", "elapsed", "state", "diagnosis"]
+_HEAD = [
+    "point",
+    "history",
+    "iters",
+    "residual",
+    "floor",
+    "dec/1k",
+    "eta",
+    "elapsed",
+    "state",
+    "diagnosis",
+]
 _RIGHT = {2, 3, 4, 5, 6, 7}
 
 
 def _table(rows, width=None, color=False):
     """Aligned table lines: column widths follow the longest cell, the last column is clipped to ``width``."""
     cells = [_row_cells(r) for r in rows]
-    widths = [max(len(_HEAD[i]), *(len(c[0][i]) for c in cells)) if cells else len(_HEAD[i]) for i in range(len(_HEAD))]
+    widths = [
+        max(len(_HEAD[i]), *(len(c[0][i]) for c in cells)) if cells else len(_HEAD[i])
+        for i in range(len(_HEAD))
+    ]
 
     def render(parts):
         out = []
@@ -822,10 +911,16 @@ def status_lines(followers, records, floors=None):
 
 
 def _follower_specs(follower, columns):
-    return stage_specs(follower.source.stage, follower.names, (columns or {}).get(follower.source.stage))
+    return stage_specs(
+        follower.source.stage,
+        follower.names,
+        (columns or {}).get(follower.source.stage),
+    )
 
 
-def render_panels(followers, records, columns=None, width=100, height=8, window=0, floors=None):
+def render_panels(
+    followers, records, columns=None, width=100, height=8, window=0, floors=None
+):
     """Terminal text of one panel per follower and column (the per-point layout).
 
     ``columns`` maps a stage to the chosen column names (stage defaults otherwise).
@@ -843,7 +938,9 @@ def render_panels(followers, records, columns=None, width=100, height=8, window=
             if _is_residual(key):
                 diagnosis = _diagnosis(follower, floor)
                 if diagnosis is not None and names[0] == _first_residual(follower):
-                    notes.append(analysis.summary_line(diagnosis, series[0][1][-1], floor))
+                    notes.append(
+                        analysis.summary_line(diagnosis, series[0][1][-1], floor)
+                    )
                 notes.append(
                     f"{_DIM}full history {_RESET}{_sparkline(follower.columns[names[0]], max(10, width - 30))}"
                 )
@@ -851,7 +948,12 @@ def render_panels(followers, records, columns=None, width=100, height=8, window=
             first = follower.count - shown
             title = f"{_title(follower.source, records)} | {group} | {follower.count} iterations"
             lines += canvas.frame(
-                series, [first, follower.count - 1], max(10, width - 12), height, title=title, annotations=notes
+                series,
+                [first, follower.count - 1],
+                max(10, width - 12),
+                height,
+                title=title,
+                annotations=notes,
             )
             lines.append("")
     return "\n".join(lines)
@@ -864,7 +966,9 @@ def _functionals(followers, records):
         if f.source.stage != ADJOINT:
             continue
         record = _last_record(records, f.source)
-        label = f.source.label or (record.get("label") if record and record.get("kind") == ADJOINT else "")
+        label = f.source.label or (
+            record.get("label") if record and record.get("kind") == ADJOINT else ""
+        )
         if label:
             names.add(str(label))
     return sorted(names)
@@ -873,7 +977,9 @@ def _functionals(followers, records):
 def _heading(stage, followers, records, width):
     title = stage.upper()
     if stage == ADJOINT:
-        names = _functionals([f for f in followers if f.source.stage == ADJOINT], records)
+        names = _functionals(
+            [f for f in followers if f.source.stage == ADJOINT], records
+        )
         if names:
             title += f" ({', '.join(names)})"
     text = f"── {title} "
@@ -902,16 +1008,22 @@ def _allocate(counts, cols, region):
     for stage in need:
         if sum(rows.values()) < fit:
             rows[stage] = 1
-    for stage in need:
-        rows[stage] += min(need[stage] - rows[stage], fit - sum(rows.values()))
-    return {s: r for s, r in rows.items() if r}, lines, sum(need.values()) - sum(rows.values())
+    for stage, needed in need.items():
+        rows[stage] += min(needed - rows[stage], fit - sum(rows.values()))
+    return (
+        {s: r for s, r in rows.items() if r},
+        lines,
+        sum(need.values()) - sum(rows.values()),
+    )
 
 
 def _sections(shown, followers, records, ids, width, region, window):
     """Lines of the stage sections for the quantity panels ``shown``: heading, grid, and the ``+N more`` line."""
     cols = 2 if width >= _WIDE else 1
     by_stage = {s: [q for q in shown if q.stage == s] for s in (PRIMAL, ADJOINT)}
-    rows, lines, hidden_rows = _allocate({s: len(q) for s, q in by_stage.items()}, cols, region)
+    rows, lines, _hidden_rows = _allocate(
+        {s: len(q) for s, q in by_stage.items()}, cols, region
+    )
     row_height = max(1, lines // max(1, sum(rows.values())))
     out, hidden = [], 0
     for stage, panels in by_stage.items():
@@ -922,7 +1034,12 @@ def _sections(shown, followers, records, ids, width, region, window):
         hidden += len(panels) - len(take)
         wide = cols == 2 and len(take) > 1
         panel_width = width // 2 - 1 if wide else width
-        drawn = [_quantity_panel(q, ids, panel_width, max(2, row_height - _overhead(q.key)), window) for q in take]
+        drawn = [
+            _quantity_panel(
+                q, ids, panel_width, max(2, row_height - _overhead(q.key)), window
+            )
+            for q in take
+        ]
         out.append(_heading(stage, followers, records, width))
         out += _grid(drawn, width, wide)
     if hidden:
@@ -953,7 +1070,11 @@ def build_frame(run_dir, followers, records, view, info, size, color=True, now=N
         + (f"  quantity {view.focus + 1}" if view.focus >= 0 else "")
         + (f"  point {view.point}" if view.point else "")
         + (f"  {view.stage}" if view.stage else "")
-        + (f"  last {view.effective_window}" if view.effective_window else "  full history")
+        + (
+            f"  last {view.effective_window}"
+            if view.effective_window
+            else "  full history"
+        )
     )
     out = [clip(head, width), clip(f"{_DIM}{_KEYS}{_RESET}", width)]
     budget = max(0, rows_avail - 1)
@@ -961,7 +1082,9 @@ def build_frame(run_dir, followers, records, view, info, size, color=True, now=N
     board = _table(table_rows, width, color)
     cap = max(2, budget // 3)
     if len(board) > cap:
-        board = board[: cap - 1] + [f"{_DIM}... {len(board) - cap + 1} more histories{_RESET}"]
+        board = board[: cap - 1] + [
+            f"{_DIM}... {len(board) - cap + 1} more histories{_RESET}"
+        ]
     out += board
     region = max(0, budget - len(out) - 1)
 
@@ -969,16 +1092,25 @@ def build_frame(run_dir, followers, records, view, info, size, color=True, now=N
     if not chosen or not any(f.names for f in chosen):
         panel_lines = [f"no SU2 history with data under {run_dir} yet"]
     elif view.by == "point":
-        count = sum(len(_follower_specs(f, view.columns)) for f in chosen if f.names) or 1
+        count = (
+            sum(len(_follower_specs(f, view.columns)) for f in chosen if f.names) or 1
+        )
         height = max(2, region // count - 7)
-        panel_lines = render_panels(chosen, records, view.columns, width, height, window, info.floors).split("\n")
+        panel_lines = render_panels(
+            chosen, records, view.columns, width, height, window, info.floors
+        ).split("\n")
     else:
         shown = quantities(chosen, view)
         if 0 <= view.focus < len(shown):
             shown = [shown[view.focus]]
         ids = {
             id(f): i
-            for i, f in enumerate(sorted(followers, key=lambda f: (f.source.point, f.source.stage, f.source.label)))
+            for i, f in enumerate(
+                sorted(
+                    followers,
+                    key=lambda f: (f.source.point, f.source.stage, f.source.label),
+                )
+            )
         }
         if shown:
             panel_lines = _sections(shown, chosen, records, ids, width, region, window)
@@ -998,7 +1130,11 @@ def read_header(path):
             first = stream.readline()
     except OSError:
         return []
-    return split_header(first.decode(errors="replace").strip()) if first.endswith(b"\n") else []
+    return (
+        split_header(first.decode(errors="replace").strip())
+        if first.endswith(b"\n")
+        else []
+    )
 
 
 def columns_report(run_dir):
@@ -1013,9 +1149,14 @@ def columns_report(run_dir):
         if not names:
             continue
         defaults = default_columns(stage, names)
-        lines.append(f"{stage.upper()}  (* = shown by default; 'residuals' draws every rms[...] column in one panel)")
+        lines.append(
+            f"{stage.upper()}  (* = shown by default; 'residuals' draws every rms[...] column in one panel)"
+        )
         width = max(len(n) for n in names)
-        lines += [f"  {'*' if n in defaults else ' '} {n.ljust(width)}  {describe_column(n)}".rstrip() for n in names]
+        lines += [
+            f"  {'*' if n in defaults else ' '} {n.ljust(width)}  {describe_column(n)}".rstrip()
+            for n in names
+        ]
         lines.append("")
     return lines[:-1] if lines else lines
 
@@ -1037,13 +1178,19 @@ def write_png(followers, records, path, columns=None):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    drawn = sorted((f for f in followers if f.names), key=lambda f: f.source.stage != PRIMAL)
+    drawn = sorted(
+        (f for f in followers if f.names), key=lambda f: f.source.stage != PRIMAL
+    )
     if not drawn:
         raise ValueError("no history has data to draw")
     specs = {id(f): dict(_follower_specs(f, columns)) for f in drawn}
     groups = list(dict.fromkeys(g for f in drawn for g in specs[id(f)])) or [RESIDUALS]
     fig, axes = plt.subplots(
-        len(drawn), len(groups), figsize=(5.5 * len(groups), 2.6 * len(drawn)), squeeze=False, dpi=150
+        len(drawn),
+        len(groups),
+        figsize=(5.5 * len(groups), 2.6 * len(drawn)),
+        squeeze=False,
+        dpi=150,
     )
     for row, follower in enumerate(drawn):
         for col, group in enumerate(groups):
@@ -1053,7 +1200,9 @@ def write_png(followers, records, path, columns=None):
                 continue
             names = _series_columns(follower, specs[id(follower)][group])
             for index, name in enumerate(names):
-                ax.plot(follower.columns[name], label=name, color=f"C{index % 10}", lw=1.2)
+                ax.plot(
+                    follower.columns[name], label=name, color=f"C{index % 10}", lw=1.2
+                )
             if names:
                 ax.legend(fontsize=6)
             ax.set_xlabel("iteration" if row == len(drawn) - 1 else "")

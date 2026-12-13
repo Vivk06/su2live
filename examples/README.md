@@ -4,5 +4,5 @@
 for trying the tool without running a case:
 
 ```bash
-su2live --file examples/sst_flatplate_history.csv
+su2live status examples
 ```

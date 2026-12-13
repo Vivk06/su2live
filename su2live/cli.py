@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """Watch a run's SU2 histories in the terminal, or summarise them once.
 
     su2live follow <run_dir> [--point P ...] [--primal|--adjoint|--all]
@@ -39,10 +38,19 @@ def _parser():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("follow", "status"):
-        summary = "Follow live primal and adjoint histories" if name == "follow" else "Summarise each history once"
+        summary = (
+            "Follow live primal and adjoint histories"
+            if name == "follow"
+            else "Summarise each history once"
+        )
         p = sub.add_parser(name, help=summary, description=summary)
         p.add_argument("run_dir", help="Run directory (cases/<case>/output/<run_id>)")
-        p.add_argument("--point", action="append", default=None, help="Point ID; repeat for several (default all)")
+        p.add_argument(
+            "--point",
+            action="append",
+            default=None,
+            help="Point ID; repeat for several (default all)",
+        )
         p.add_argument(
             "--primal-columns",
             nargs="+",
@@ -58,29 +66,56 @@ def _parser():
             help="Adjoint columns to draw (default first residual, Sens_AoA, LinSolRes); 'residuals' = all rms[...]",
         )
     sub.add_parser(
-        "columns", help="List the columns of the run's histories", description="List the columns of the run's histories"
+        "columns",
+        help="List the columns of the run's histories",
+        description="List the columns of the run's histories",
     ).add_argument("run_dir", help="Run directory (cases/<case>/output/<run_id>)")
     follow = sub.choices["follow"]
     which = follow.add_mutually_exclusive_group()
     which.add_argument("--primal", action="store_true", help="Primal histories only")
     which.add_argument("--adjoint", action="store_true", help="Adjoint histories only")
-    which.add_argument("--all", action="store_true", help="Primal and adjoint histories (default)")
-    follow.add_argument(
-        "--by", choices=("quantity", "point"), default="quantity", help="Panel per quantity (default) or per point"
+    which.add_argument(
+        "--all", action="store_true", help="Primal and adjoint histories (default)"
     )
     follow.add_argument(
-        "--window", type=int, default=5000, help="Last N iterations drawn (default 5000; key w toggles)"
+        "--by",
+        choices=("quantity", "point"),
+        default="quantity",
+        help="Panel per quantity (default) or per point",
     )
-    follow.add_argument("--interval", type=float, default=2.0, help="Seconds between redraws (default 2)")
+    follow.add_argument(
+        "--window",
+        type=int,
+        default=5000,
+        help="Last N iterations drawn (default 5000; key w toggles)",
+    )
+    follow.add_argument(
+        "--interval",
+        type=float,
+        default=2.0,
+        help="Seconds between redraws (default 2)",
+    )
     follow.add_argument("--once", action="store_true", help="Draw once and exit")
-    sub.choices["status"].add_argument("--out", default=None, help="Also write a figure of the histories")
+    sub.choices["status"].add_argument(
+        "--out", default=None, help="Also write a figure of the histories"
+    )
     run_dir = "cases/adodg1_naca0012_euler/output/run"
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
-    parser.epilog = f"Examples:\nsu2live follow {run_dir} --once\nsu2live status {run_dir}"
+    parser.epilog = (
+        f"Examples:\nsu2live follow {run_dir} --once\nsu2live status {run_dir}"
+    )
     for name, child in sub.choices.items():
         child.formatter_class = argparse.RawDescriptionHelpFormatter
-        second = " --once" if name == "follow" else " --out /tmp/status.png" if name == "status" else ""
-        second_dir = run_dir if name != "columns" else "cases/adodg2_rae2822_rans_sa/output/run"
+        second = (
+            " --once"
+            if name == "follow"
+            else " --out /tmp/status.png"
+            if name == "status"
+            else ""
+        )
+        second_dir = (
+            run_dir if name != "columns" else "cases/adodg2_rae2822_rans_sa/output/run"
+        )
         child.epilog = (
             f"Examples:\nsu2live {name} {run_dir}\nsu2live {name} {second_dir}{second}"
         )
@@ -88,8 +123,19 @@ def _parser():
 
 
 def _select(sources, args):
-    stage = "primal" if getattr(args, "primal", False) else "adjoint" if getattr(args, "adjoint", False) else None
-    chosen = [s for s in sources if (stage is None or s.stage == stage) and (not args.point or s.point in args.point)]
+    stage = (
+        "primal"
+        if getattr(args, "primal", False)
+        else "adjoint"
+        if getattr(args, "adjoint", False)
+        else None
+    )
+    chosen = [
+        s
+        for s in sources
+        if (stage is None or s.stage == stage)
+        and (not args.point or s.point in args.point)
+    ]
     return chosen
 
 
@@ -135,7 +181,12 @@ class _Screen:
 
     def draw(self, lines):
         """Cursor home, each line then clear-to-end-of-line, then clear below: no flicker."""
-        sys.stdout.write("\033[H" + "".join(f"{line}\033[K\n" for line in lines[:-1]) + lines[-1] + "\033[K\033[J")
+        sys.stdout.write(
+            "\033[H"
+            + "".join(f"{line}\033[K\n" for line in lines[:-1])
+            + lines[-1]
+            + "\033[K\033[J"
+        )
         sys.stdout.flush()
 
 
@@ -174,7 +225,9 @@ def _handle(key, view, live, followers):
     elif key == "p":
         view.cycle_point(sorted({f.source.point for f in followers.values()}))
     elif key == "a":
-        view.cycle_stage(sorted({f.source.stage for f in followers.values()}, reverse=True))
+        view.cycle_stage(
+            sorted({f.source.stage for f in followers.values()}, reverse=True)
+        )
     elif key == "w":
         view.window_on = not view.window_on
     return True
@@ -193,7 +246,9 @@ def follow(args):
     def refresh():
         # A run that starts after the viewer: look for new histories each pass.
         for source in _select(live.discover(args.run_dir), args):
-            followers.setdefault((source.path, source.stage, source.point), live.Follower(source))
+            followers.setdefault(
+                (source.path, source.stage, source.point), live.Follower(source)
+            )
         for item in followers.values():
             item.poll()
         _check_columns(live, list(followers.values()), columns, checked)
@@ -214,11 +269,18 @@ def follow(args):
         with contextlib.suppress(KeyboardInterrupt):
             while True:
                 refresh()
-                text = "\n".join(frame()) if followers else f"no SU2 history found under {args.run_dir} yet"
+                text = (
+                    "\n".join(frame())
+                    if followers
+                    else f"no SU2 history found under {args.run_dir} yet"
+                )
                 print(re.sub(r"\033\[[0-9;?]*[A-Za-z]", "", text), flush=True)
                 if args.once:
                     for stage in sorted(set(columns) - checked):
-                        print(f"watch: no {stage} history with data yet; its columns are not checked", file=sys.stderr)
+                        print(
+                            f"watch: no {stage} history with data yet; its columns are not checked",
+                            file=sys.stderr,
+                        )
                     return 0 if followers else 2
                 time.sleep(args.interval)
         return 0
@@ -250,7 +312,11 @@ def status(args):
     columns = _columns(args)
     _check_columns(live, followers, columns, set())
     records = live.point_records(args.run_dir)
-    print("\n".join(live.status_lines(followers, records, live.run_info(args.run_dir).floors)))
+    print(
+        "\n".join(
+            live.status_lines(followers, records, live.run_info(args.run_dir).floors)
+        )
+    )
     if args.out:
         live.write_png(followers, records, args.out, columns)
         print(f"wrote {args.out}")
@@ -270,7 +336,9 @@ def list_columns(args):
 
 def main(argv=None):
     args = _parser().parse_args(argv)
-    return {"follow": follow, "status": status, "columns": list_columns}[args.command](args)
+    return {"follow": follow, "status": status, "columns": list_columns}[args.command](
+        args
+    )
 
 
 if __name__ == "__main__":

@@ -53,7 +53,9 @@ class HistoryApiTests(unittest.TestCase):
     def test_tecplot_and_rowless_error(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "history.dat"
-            path.write_text('TITLE = "SU2"\nVARIABLES = "Inner_Iter" "CD"\nZONE T="flow"\n0 0.1\n')
+            path.write_text(
+                'TITLE = "SU2"\nVARIABLES = "Inner_Iter" "CD"\nZONE T="flow"\n0 0.1\n'
+            )
             self.assertEqual(read_history(path)["CD"], [0.1])
             path.write_text('VARIABLES = "Inner_Iter" "CD"\n')
             with self.assertRaises(HistoryError):

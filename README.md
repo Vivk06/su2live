@@ -12,7 +12,7 @@ python -m pip install "su2live @ git+https://github.com/Vivk06/su2live.git@v0.1.
 ```
 
 For development, run `python -m pip install -e .` in a checkout. PNG
-export additionally needs `python -m pip install -e '.[png]'`.
+export needs `python -m pip install -e '.[png]'`.
 
 ## Commands
 
@@ -28,6 +28,12 @@ changes quantity, `p` changes point, `a` changes stage, `w` toggles the
 window, and `q` quits. `--once` prints one frame. The commands read files
 only and never launch a solver. See [the API guide](docs/api.md) for Python
 history readers and supported directory layouts.
+
+## Development checks
+
+Run `ruff check --no-cache .`, `ruff format --check --no-cache .` and
+`python tests/test_su2live.py` and
+`python -m unittest discover -s tests` from the checkout.
 
 ## License and source
 

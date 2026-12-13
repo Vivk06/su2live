@@ -61,7 +61,9 @@ class Canvas:
     def rows(self) -> list[list[tuple[str, int]]]:
         out = []
         for row in self.cells:
-            out.append([(chr(BRAILLE_BASE + mask) if mask else " ", si) for mask, si in row])
+            out.append(
+                [(chr(BRAILLE_BASE + mask) if mask else " ", si) for mask, si in row]
+            )
         return out
 
 
@@ -108,12 +110,12 @@ def plot_series(series, width, height, ylim=None, ids=None, xmax=None):
             pos = dx * last / max(canvas.dots_w - 1, 1)
             if pos > n - 1:
                 break
-            y = ys[int(round(pos))]
+            y = ys[round(pos)]
             if not math.isfinite(y):
                 prev = None
                 continue
             frac = (y - ymin) / span
-            dy = int(round((1.0 - frac) * (canvas.dots_h - 1)))
+            dy = round((1.0 - frac) * (canvas.dots_h - 1))
             dy = max(0, min(canvas.dots_h - 1, dy))
             if prev is not None and abs(dy - prev) > 1:
                 canvas.vline(dx, prev, dy, color)
@@ -124,7 +126,18 @@ def plot_series(series, width, height, ylim=None, ids=None, xmax=None):
     return canvas, ymin, ymax
 
 
-def frame(series, x_values, width, height, title="", ylim=None, annotations=(), ids=None, xmax=None, legend_width=None):
+def frame(
+    series,
+    x_values,
+    width,
+    height,
+    title="",
+    ylim=None,
+    annotations=(),
+    ids=None,
+    xmax=None,
+    legend_width=None,
+):
     """Compose a full plot into a list of printable lines.
 
     ``ids`` and ``xmax`` go to :func:`plot_series`; ``legend_width`` cuts the
@@ -151,7 +164,9 @@ def frame(series, x_values, width, height, title="", ylim=None, annotations=(), 
             lab = f"{(ymin + ymax) / 2:8.{places}f} "
         else:
             lab = " " * labw
-        body = "".join((COLORS[si % len(COLORS)] + ch + RESET) if si >= 0 else ch for ch, si in row)
+        body = "".join(
+            (COLORS[si % len(COLORS)] + ch + RESET) if si >= 0 else ch for ch, si in row
+        )
         lines.append(f"{DIM}{lab}{RESET}\u2502{body}")
 
     lines.append(" " * labw + "\u2514" + "\u2500" * canvas.width)
@@ -165,7 +180,10 @@ def frame(series, x_values, width, height, title="", ylim=None, annotations=(), 
 
     colors = list(range(len(series))) if ids is None else list(ids)
     entries = [
-        (f"{COLORS[colors[i] % len(COLORS)]}\u2588{RESET} {lab} {ys[-1]:+.5g}", len(lab) + 12)
+        (
+            f"{COLORS[colors[i] % len(COLORS)]}\u2588{RESET} {lab} {ys[-1]:+.5g}",
+            len(lab) + 12,
+        )
         for i, (lab, ys) in enumerate(series)
         if ys
     ]

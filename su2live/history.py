@@ -21,12 +21,12 @@ import os
 
 __all__ = [
     "HistoryError",
-    "split_header",
-    "read_history",
-    "read_history_rows",
-    "read_history_lines",
-    "read_history_tail",
     "parse_history_row",
+    "read_history",
+    "read_history_lines",
+    "read_history_rows",
+    "read_history_tail",
+    "split_header",
 ]
 
 
@@ -67,7 +67,11 @@ def _read_tecplot(path):
             if not text or upper.startswith(("TITLE", "ZONE", "#", "%")):
                 continue
             if upper.startswith("VARIABLES"):
-                names = [_strip(t) for t in text.partition("=")[2].replace(",", " ").split('"') if _strip(t)]
+                names = [
+                    _strip(t)
+                    for t in text.partition("=")[2].replace(",", " ").split('"')
+                    if _strip(t)
+                ]
                 if not names:
                     raise HistoryError(f"{path}: empty VARIABLES line")
                 continue
