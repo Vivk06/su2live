@@ -1,6 +1,6 @@
 # su2live
 
-Follow and diagnose SU2 history files from a terminal. The parser and
+I use this fork alongside mdao-su2 to follow and diagnose SU2 history files from a terminal. The parser and
 monitor work without SU2, an optimizer, or the parent repository.
 
 ## Install
